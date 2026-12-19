@@ -29,6 +29,13 @@ go.work.sum
 # env file
 .env
 
+# Local deployment files
+/jellyfin-upload
+/volume-uuid.txt
+*.log
+*-password.txt
+/.env.*
+
 # Editor/IDE
 # .idea/
 # .vscode/
