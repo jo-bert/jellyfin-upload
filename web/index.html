@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Shared Media · Video Upload</title>
+  <link rel="stylesheet" href="/upload/styles.css">
+  <script src="/upload/app.js" defer></script>
+</head>
+<body>
+  <header class="site-header shell">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none"><path d="M8 6v12l10-6L8 6Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
+      </span>
+      <span>Shared Media</span>
+    </div>
+    <a class="library-link" href="/">Open Jellyfin <span aria-hidden="true">↗</span></a>
+  </header>
+
+  <main class="shell">
+    <div class="intro">
+      <div>
+        <p class="eyebrow">Private media library</p>
+        <h1>Upload videos</h1>
+        <p>Send videos to Shared Media. Pick individual files or a whole season folder to keep its structure.</p>
+      </div>
+      <p class="storage" id="storage" role="status">Checking storage…</p>
+    </div>
+
+    <noscript><p class="notice">JavaScript is required to send files from this page.</p></noscript>
+    <form id="upload" class="workspace">
+      <section class="panel files" aria-labelledby="files-title">
+        <div class="section-head">
+          <div><p class="eyebrow">01 / Files</p><h2 id="files-title">Add videos</h2></div>
+          <span class="limit">12 GiB / video</span>
+        </div>
+        <div id="drop-zone" class="drop-zone">
+          <svg viewBox="0 0 28 28" fill="none" aria-hidden="true"><path d="M14 18V5m-5 5 5-5 5 5M5 17v5a1 1 0 0 0 1 1h16a1 1 0 0 0 1-1v-5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <h3>Drop video files here</h3>
+          <p>Or browse for files or a folder.</p>
+          <div class="actions">
+            <button id="pick-files" type="button" class="secondary">Choose files</button>
+            <button id="pick-folder" type="button" class="secondary" hidden>Choose folder</button>
+          </div>
+          <input id="video" type="file" accept=".mp4,.mkv,.m4v,.mov,.webm,.avi,.mpg,.mpeg,.ts,.m2ts" multiple hidden>
+          <input id="folder" type="file" webkitdirectory multiple hidden>
+        </div>
+        <div class="queue-head">
+          <h3>Queue <span class="count" id="count">0</span></h3>
+          <button id="clear-queue" type="button" class="text-button" disabled>Clear queue</button>
+        </div>
+        <p id="selection" class="selection" role="status">No videos queued yet.</p>
+        <ol id="queue" class="queue" aria-label="Upload queue" hidden></ol>
+        <div id="transfer" class="transfer" hidden>
+          <div class="transfer-head"><span>Current video</span><span id="bytes"></span></div>
+          <progress id="progress" aria-label="Current video upload progress" max="100"></progress>
+        </div>
+      </section>
+
+      <section class="panel account" aria-labelledby="account-title">
+        <p class="eyebrow">02 / Send</p>
+        <h2 id="account-title">Jellyfin sign-in</h2>
+        <p class="account-intro">Use your authorized Jellyfin account. This page doesn’t save your password.</p>
+        <label for="username">Username</label>
+        <input id="username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+        <label for="password">Password</label>
+        <input id="password" type="password" autocomplete="current-password" required>
+        <button id="submit" class="primary" type="submit" disabled>Upload queued videos</button>
+        <p id="status" class="notice" role="status" hidden></p>
+        <p class="account-note">Keep this tab open and stay connected to Tailscale while files upload.</p>
+      </section>
+    </form>
+    <footer class="page-footer"><p id="last-upload">No successful uploads recorded in this browser yet.</p></footer>
+  </main>
+</body>
+</html>

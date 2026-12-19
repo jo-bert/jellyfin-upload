@@ -4,9 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
-	_ "embed"
-	"encoding/base64"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
@@ -20,7 +17,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 	"unicode"
@@ -93,20 +89,6 @@ func authStatus(r *http.Request, jellyfin string, allowedUsers map[string]struct
 	return http.StatusOK
 }
 
-//go:embed upload.html
-var page string
-
-// The page has one fixed script; no uploaded content is ever served here.
-func pagePolicy() string {
-	_, rest, ok := strings.Cut(page, "<script>")
-	script, _, end := strings.Cut(rest, "</script>")
-	if !ok || !end {
-		log.Fatal("missing upload script")
-	}
-	hash := sha256.Sum256([]byte(script))
-	return "default-src 'none'; style-src 'unsafe-inline'; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'; script-src 'sha256-" + base64.StdEncoding.EncodeToString(hash[:]) + "'"
-}
-
 func videoPath(encoded string) (string, bool) {
 	name, err := url.PathUnescape(encoded)
 	if err != nil || !utf8.ValidString(name) || len(name) > 960 {
@@ -159,9 +141,9 @@ func uploadDirs(root *os.Root, name string, create bool) error {
 func destinationError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, os.ErrExist):
-		http.Error(w, "That name already exists in this folder. Rename your file and try again.", http.StatusConflict)
+		apiError(w, http.StatusConflict, "That name already exists in this folder. Rename your file and try again.")
 	case errors.Is(err, errUploadFolder):
-		http.Error(w, "An upload folder conflicts with an existing file or link. Rename the folder and try again.", http.StatusConflict)
+		apiError(w, http.StatusConflict, "An upload folder conflicts with an existing file or link. Rename the folder and try again.")
 	default:
 		storageError(w, err)
 	}
@@ -259,7 +241,7 @@ func (v mediaVolume) check(ctx context.Context, root *os.Root) (uint64, error) {
 func (v mediaVolume) status(w http.ResponseWriter, r *http.Request) {
 	root, _, err := v.open(r.Context())
 	if err != nil {
-		http.Error(w, "Media storage is offline or not writable. Uploads are paused.", http.StatusServiceUnavailable)
+		apiError(w, http.StatusServiceUnavailable, "Media storage is offline or not writable. Uploads are paused.")
 		return
 	}
 	defer root.Close()
@@ -269,7 +251,7 @@ func (v mediaVolume) status(w http.ResponseWriter, r *http.Request) {
 func (v mediaVolume) save(w http.ResponseWriter, r *http.Request, name string) {
 	size := r.ContentLength
 	if size <= 0 || size > maxSize {
-		http.Error(w, "Choose a non-empty video no larger than 12 GiB.", http.StatusRequestEntityTooLarge)
+		apiError(w, http.StatusRequestEntityTooLarge, "Choose a non-empty video no larger than 12 GiB.")
 		return
 	}
 	root, free, err := v.open(r.Context())
@@ -291,7 +273,7 @@ func (v mediaVolume) save(w http.ResponseWriter, r *http.Request, name string) {
 		return
 	}
 	if free < uint64(size)+reserve {
-		http.Error(w, "Not enough free space on the media drive.", http.StatusInsufficientStorage)
+		apiError(w, http.StatusInsufficientStorage, "Not enough free space on the media drive.")
 		return
 	}
 	incoming := filepath.Join(staging, "incoming-"+rand.Text())
@@ -309,7 +291,7 @@ func (v mediaVolume) save(w http.ResponseWriter, r *http.Request, name string) {
 		return
 	}
 	if copyErr != nil || written != size {
-		http.Error(w, "Upload interrupted. No video was saved. Try again.", http.StatusBadRequest)
+		apiError(w, http.StatusBadRequest, "Upload interrupted. No video was saved. Try again.")
 		return
 	}
 	if err := f.Sync(); err != nil {
@@ -336,7 +318,7 @@ func (v mediaVolume) save(w http.ResponseWriter, r *http.Request, name string) {
 		return
 	}
 	if probeErr != nil || len(output) == 0 {
-		http.Error(w, "This file is not a readable video in a supported format.", http.StatusUnprocessableEntity)
+		apiError(w, http.StatusUnprocessableEntity, "This file is not a readable video in a supported format.")
 		return
 	}
 	if err := uploadDirs(root, name, true); err != nil {
@@ -348,17 +330,18 @@ func (v mediaVolume) save(w http.ResponseWriter, r *http.Request, name string) {
 		destinationError(w, err)
 		return
 	}
-	w.WriteHeader(http.StatusCreated)
-	_, _ = io.WriteString(w, "Uploaded. It will appear in Jellyfin under Shared Media → Videos after the library scan.")
+	apiJSON(w, http.StatusCreated, struct {
+		Path string `json:"path"`
+	}{name})
 }
 
 func storageError(w http.ResponseWriter, err error) {
 	log.Printf("media drive: %v", err)
 	if errors.Is(err, syscall.ENOSPC) {
-		http.Error(w, "Not enough free space on the media drive.", http.StatusInsufficientStorage)
+		apiError(w, http.StatusInsufficientStorage, "Not enough free space on the media drive.")
 		return
 	}
-	http.Error(w, "Media storage is offline or not writable. No video was saved. Try again when it is available.", http.StatusServiceUnavailable)
+	apiError(w, http.StatusServiceUnavailable, "Media storage is offline or not writable. No video was saved. Try again when it is available.")
 }
 
 func main() {
@@ -366,10 +349,12 @@ func main() {
 	ffprobe := flag.String("ffprobe", "ffprobe", "ffprobe executable name or path")
 	jellyfinPort := flag.Uint("jellyfin-port", 8096, "Jellyfin HTTP port on loopback")
 	listenPort := flag.Uint("listen-port", 18768, "uploader HTTP port on loopback; use an HTTPS reverse proxy for remote access")
+	webDir := flag.String("web-dir", "", "directory containing the standalone frontend files; omit to run the API only")
 	flag.Usage = func() {
 		fmt.Fprintln(flag.CommandLine.Output(), "Usage: jellyfin-upload [options] VOLUME_UUID_FILE")
 		fmt.Fprintln(flag.CommandLine.Output(), "Set JELLYFIN_UPLOAD_USERS to a comma-separated list of authorized non-admin Jellyfin usernames.")
 		fmt.Fprintln(flag.CommandLine.Output(), "The media volume must contain writable Shared Media and .jellyfin-upload-staging directories.")
+		fmt.Fprintln(flag.CommandLine.Output(), "GET /upload/api/storage checks readiness; POST /upload/api/videos accepts Basic auth, an escaped X-Filename, and a raw video body.")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -395,54 +380,10 @@ func main() {
 	if volume.uuid == "" {
 		log.Fatal("Media storage volume UUID is empty")
 	}
-	policy := pagePolicy()
-	var upload sync.Mutex
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/" && r.URL.Path != "/upload" && r.URL.Path != "/upload/" {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Content-Security-Policy", policy)
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Referrer-Policy", "no-referrer")
-		if r.Method == http.MethodGet || r.Method == http.MethodHead {
-			if r.URL.Query().Get("storage") == "1" {
-				volume.status(w, r)
-				return
-			}
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			_, _ = io.WriteString(w, page)
-			return
-		}
-		if r.Method != http.MethodPost {
-			w.Header().Set("Allow", "GET, HEAD, POST")
-			http.Error(w, "Method not allowed.", http.StatusMethodNotAllowed)
-			return
-		}
-		switch authStatus(r, jellyfin, allowedUsers) {
-		case http.StatusOK:
-		case http.StatusUnauthorized:
-			http.Error(w, "Sign in with your authorized Jellyfin username and password.", http.StatusUnauthorized)
-			return
-		default:
-			http.Error(w, "Couldn't sign in to Jellyfin. Try again when the server is running.", http.StatusServiceUnavailable)
-			return
-		}
-		name, valid := videoPath(r.Header.Get("X-Filename"))
-		if !valid {
-			http.Error(w, "Choose a supported video with a valid file and folder name.", http.StatusBadRequest)
-			return
-		}
-		if !upload.TryLock() {
-			http.Error(w, "Another upload is in progress. Try again when it finishes.", http.StatusTooManyRequests)
-			return
-		}
-		defer upload.Unlock()
-		_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(12 * time.Hour))
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		volume.save(w, r, name)
-	})
+	handler, err := newHandler(volume, jellyfin, allowedUsers, *webDir)
+	if err != nil {
+		log.Fatal(err)
+	}
 	server := http.Server{
 		Addr:              fmt.Sprintf("127.0.0.1:%d", *listenPort),
 		Handler:           handler,

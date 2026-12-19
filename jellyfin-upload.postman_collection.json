@@ -1,0 +1,54 @@
+{
+  "info": {
+    "name": "Jellyfin Shared Media Uploader",
+    "description": "Set baseUrl to the uploader origin without /upload. Supply credentials only through local Postman environment values. Upload requests write to the target library.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {"key": "baseUrl", "value": "http://127.0.0.1:18768", "type": "string"}
+  ],
+  "item": [
+    {
+      "name": "Check storage",
+      "request": {
+        "auth": {"type": "noauth"},
+        "method": "GET",
+        "url": "{{baseUrl}}/upload/api/storage",
+        "description": "Returns 204 when the configured volume is writable and ready, or 503 with a JSON error otherwise."
+      },
+      "event": [
+        {"listen": "test", "script": {"type": "text/javascript", "exec": [
+          "pm.test('Storage is ready', () => pm.response.to.have.status(204));"
+        ]}}
+      ]
+    },
+    {
+      "name": "Upload a video",
+      "request": {
+        "auth": {
+          "type": "basic",
+          "basic": [
+            {"key": "username", "value": "{{jellyfinUsername}}", "type": "string"},
+            {"key": "password", "value": "{{jellyfinPassword}}", "type": "string"}
+          ]
+        },
+        "method": "POST",
+        "header": [
+          {"key": "Content-Type", "value": "application/octet-stream", "type": "text"},
+          {"key": "X-Filename", "value": "Season%2001%2FEpisode%2001.mp4", "type": "text", "description": "Relative library path, URL-encoded once. Use a different name for each upload."}
+        ],
+        "body": {"mode": "file", "file": {"src": null}},
+        "url": "{{baseUrl}}/upload/api/videos",
+        "description": "Select a video file under Body → binary before sending. Use a non-admin Jellyfin user on the allowlist. Returns 201 and the saved relative path; returns 409 if the name already exists."
+      },
+      "event": [
+        {"listen": "test", "script": {"type": "text/javascript", "exec": [
+          "pm.test('Video saved', () => {",
+          "  pm.response.to.have.status(201);",
+          "  pm.expect(pm.response.json().path).to.be.a('string').and.not.empty;",
+          "});"
+        ]}}
+      ]
+    }
+  ]
+}
